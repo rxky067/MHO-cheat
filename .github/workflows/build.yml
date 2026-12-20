@@ -10,11 +10,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y git make clang lld xz-utils perl libssl-dev \
-            curl unzip libxml2-dev libplist-dev pkg-config g++
+            curl unzip libxml2-dev libplist-dev pkg-config g++ cmake
 
       - name: Build ldid
         run: |
-          set -x
           git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
           cd /tmp/ldid
           make
@@ -27,12 +26,23 @@ jobs:
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
           echo "$HOME/theos/bin" >> $GITHUB_PATH
 
+      - name: Install iOS toolchain (Procursus)
+        run: |
+          mkdir -p $THEOS/toolchain/linux
+          git clone --depth 1 https://github.com/ProcursusTeam/llvm-apple.git /tmp/llvm-apple
+          ls /tmp/llvm-apple
+          # Toolchain Procursus: clang/clang++ di folder bin
+          sudo ln -s /tmp/llvm-apple/bin /usr/local/bin/llvm-apple-bin 2>/dev/null || true
+          mkdir -p $THEOS/toolchain/linux/iphone
+          cp -r /tmp/llvm-apple/* $THEOS/toolchain/linux/iphone/
+          ls $THEOS/toolchain/linux/iphone/
+          $THEOS/toolchain/linux/iphone/bin/clang --version || echo "clang not found yet"
+
       - name: Install iOS SDK
         run: |
           mkdir -p $THEOS/sdks
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
-          echo "Available SDKs:"
-          ls /tmp/sdks/
+          ls /tmp/sdks/ | head -30
           cp -r /tmp/sdks/iPhoneOS15.2.sdk $THEOS/sdks/ 2>/dev/null || cp -r /tmp/sdks/iPhoneOS*.sdk $THEOS/sdks/
           ls $THEOS/sdks/
 
@@ -40,6 +50,7 @@ jobs:
         run: |
           export THEOS=$HOME/theos
           export TARGET_LDFLAGS="-fuse-ld=lld"
+          export PATH="$THEOS/toolchain/linux/iphone/bin:$PATH"
           make package FINALPACKAGE=1
 
       - name: Upload dylib
