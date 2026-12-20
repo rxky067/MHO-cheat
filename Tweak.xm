@@ -1,8 +1,12 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <mach/mach.h>
+#import <mach-o/dyld.h>
+#import <dlfcn.h>
+#import <string.h>
 
-// ===== Helper: ganti implementasi ObjC method tanpa substrate =====
+// ===== Helper ObjC method hook =====
 static void hookClassMethod(const char *clsName, SEL sel, IMP newImp) {
     Class cls = objc_getClass(clsName);
     if (!cls) return;
@@ -19,16 +23,10 @@ static void hookInstanceMethod(const char *clsName, SEL sel, IMP newImp) {
     method_setImplementation(m, newImp);
 }
 
-// ===== TDataMasterApplication =====
-static void tmReportEvent(id self, SEL _cmd, int sid, NSString *name, id arr) {
-    // no-op
-}
-static id tmCreateEventReporter(id self, SEL _cmd, int sid, NSString *name) {
-    return nil;
-}
-static void tmReportBinary(id self, SEL _cmd, int sid, NSString *name, id data, id len) {
-    // no-op
-}
+// ===== TDataMaster =====
+static void tmReportEvent(id self, SEL _cmd, int sid, NSString *name, id arr) {}
+static id tmCreateEventReporter(id self, SEL _cmd, int sid, NSString *name) { return nil; }
+static void tmReportBinary(id self, SEL _cmd, int sid, NSString *name, id data, id len) {}
 
 // ===== MGPABeaconReport =====
 static void mgpaReportTDM(id self, SEL _cmd, id data, id params) {}
@@ -51,7 +49,31 @@ static BOOL mgpaIsReportFuncOpen(id self, SEL _cmd) { return NO; }
 static BOOL mgpaIsTuringShieldFuncOpen(id self, SEL _cmd) { return NO; }
 static BOOL mgpaIsDebugMode(id self, SEL _cmd) { return NO; }
 
-// ===== %ctor equivalent (constructor di ObjC) =====
+// ===== Inline patch helpers (anogs) =====
+static uintptr_t findImageBase(const char *name) {
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char *img = _dyld_get_image_name(i);
+        if (img && strstr(img, name)) {
+            return (uintptr_t)_dyld_get_image_header(i);
+        }
+    }
+    return 0;
+}
+
+static void patchRet(uintptr_t addr) {
+    vm_address_t page = addr & ~0xFFFULL;
+    vm_size_t size = 0x2000; // dua halaman biar aman kalau instruksi nyebrang page
+    kern_return_t k = vm_protect(mach_task_self(), page, size, FALSE,
+                                  VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+    if (k != KERN_SUCCESS) return;
+    uint32_t ret_insn = 0xD65F03C0; // ARM64 ret
+    memcpy((void*)addr, &ret_insn, sizeof(ret_insn));
+    __builtin___clear_cache((char*)addr, (char*)addr + 4);
+    vm_protect(mach_task_self(), page, size, FALSE,
+               VM_PROT_READ | VM_PROT_EXECUTE);
+}
+
+// ===== Constructor =====
 __attribute__((constructor))
 static void init_hooks(void) {
     // TDataMaster
@@ -95,4 +117,20 @@ static void init_hooks(void) {
         @selector(isTuringShieldFuncOpen), (IMP)mgpaIsTuringShieldFuncOpen);
     hookInstanceMethod("MGPADataRecorder",
         @selector(isDebugMode), (IMP)mgpaIsDebugMode);
+
+    // ===== anogs inline patch =====
+    // RVA dari export trie (slice arm64 base 0x254000):
+    //   _AnoSDKInit         0xff338
+    //   _AnoSDKIoctl        0xff4d4
+    //   _AnoSDKGetReportData 0xff444
+    //   _AnoSDKDelReportData 0xff460
+    //   _AnoSDKOnRecvData   0xff47c
+    uintptr_t anogsBase = findImageBase("anogs.framework/anogs");
+    if (anogsBase) {
+        patchRet(anogsBase + 0xff338); // _AnoSDKInit
+        patchRet(anogsBase + 0xff4d4); // _AnoSDKIoctl
+        patchRet(anogsBase + 0xff444); // _AnoSDKGetReportData
+        patchRet(anogsBase + 0xff460); // _AnoSDKDelReportData
+        patchRet(anogsBase + 0xff47c); // _AnoSDKOnRecvData
+    }
 }
