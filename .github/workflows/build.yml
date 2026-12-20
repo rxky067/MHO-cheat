@@ -9,7 +9,17 @@ jobs:
       - name: Install deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y git make clang lld ldid xz-utils perl libssl-dev curl unzip libxml2-dev
+          sudo apt-get install -y git make clang lld xz-utils perl libssl-dev \
+            curl unzip libxml2-dev libplist-dev pkg-config g++
+
+      - name: Build ldid
+        run: |
+          set -x
+          git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
+          cd /tmp/ldid
+          make
+          sudo cp ldid /usr/local/bin/
+          ldid 2>&1 | head -3 || true
 
       - name: Install Theos
         run: |
@@ -20,14 +30,16 @@ jobs:
       - name: Install iOS SDK
         run: |
           mkdir -p $THEOS/sdks
-          cd $THEOS/sdks
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
-          cp -r /tmp/sdks/iPhoneOS15.2.sdk $THEOS/sdks/
-          ls $THEOS/sdks
+          echo "Available SDKs:"
+          ls /tmp/sdks/
+          cp -r /tmp/sdks/iPhoneOS15.2.sdk $THEOS/sdks/ 2>/dev/null || cp -r /tmp/sdks/iPhoneOS*.sdk $THEOS/sdks/
+          ls $THEOS/sdks/
 
       - name: Build tweak
         run: |
           export THEOS=$HOME/theos
+          export TARGET_LDFLAGS="-fuse-ld=lld"
           make package FINALPACKAGE=1
 
       - name: Upload dylib
