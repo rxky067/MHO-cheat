@@ -2,54 +2,27 @@ name: build-dylib
 on: [push, workflow_dispatch]
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: macos-13
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y git make clang lld xz-utils perl libssl-dev \
-            curl unzip libxml2-dev libplist-dev pkg-config g++ cmake
-
-      - name: Build ldid
-        run: |
-          git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
-          cd /tmp/ldid
-          make
-          sudo cp ldid /usr/local/bin/
-          ldid 2>&1 | head -3 || true
-
       - name: Install Theos
         run: |
+          brew install ldid xz
           git clone --recursive https://github.com/theos/theos.git $HOME/theos
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
           echo "$HOME/theos/bin" >> $GITHUB_PATH
-
-      - name: Install iOS toolchain
-        run: |
-          # Theos Linux toolchain is hosted as a release asset, not a repo
-          cd /tmp
-          curl -L -o toolchain.tar.xz https://github.com/theos/toolchain/releases/latest/download/linux-ios-toolchain.tar.xz
-          ls -lh toolchain.tar.xz
-          mkdir -p $THEOS/toolchain/linux
-          tar -xJf toolchain.tar.xz -C $THEOS/toolchain/linux/ --strip-components=1
-          ls $THEOS/toolchain/linux/
-          ls $THEOS/toolchain/linux/iphone/bin/ 2>/dev/null | head -20 || ls $THEOS/toolchain/linux/*/bin/ | head -20
 
       - name: Install iOS SDK
         run: |
           mkdir -p $THEOS/sdks
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
-          ls /tmp/sdks/ | head -30
-          cp -r /tmp/sdks/iPhoneOS15.2.sdk $THEOS/sdks/ 2>/dev/null || cp -r /tmp/sdks/iPhoneOS*.sdk $THEOS/sdks/
+          cp -r /tmp/sdks/iPhoneOS*.sdk $THEOS/sdks/
           ls $THEOS/sdks/
 
       - name: Build tweak
         run: |
           export THEOS=$HOME/theos
-          export TARGET_LDFLAGS="-fuse-ld=lld"
-          export PATH="$THEOS/toolchain/linux/iphone/bin:$PATH"
           make package FINALPACKAGE=1
 
       - name: Upload dylib
