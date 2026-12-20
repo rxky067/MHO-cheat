@@ -6,7 +6,7 @@
     <dict>
         <key>Bundles</key>
         <array>
-            <string>com.bundleid.target</string>
+            <string>com.garena.game.mho</string>
         </array>
     </dict>
 </dict>
