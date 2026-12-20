@@ -26,17 +26,16 @@ jobs:
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
           echo "$HOME/theos/bin" >> $GITHUB_PATH
 
-      - name: Install iOS toolchain (Procursus)
+      - name: Install iOS toolchain
         run: |
+          # Theos Linux toolchain is hosted as a release asset, not a repo
+          cd /tmp
+          curl -L -o toolchain.tar.xz https://github.com/theos/toolchain/releases/latest/download/linux-ios-toolchain.tar.xz
+          ls -lh toolchain.tar.xz
           mkdir -p $THEOS/toolchain/linux
-          git clone --depth 1 https://github.com/ProcursusTeam/llvm-apple.git /tmp/llvm-apple
-          ls /tmp/llvm-apple
-          # Toolchain Procursus: clang/clang++ di folder bin
-          sudo ln -s /tmp/llvm-apple/bin /usr/local/bin/llvm-apple-bin 2>/dev/null || true
-          mkdir -p $THEOS/toolchain/linux/iphone
-          cp -r /tmp/llvm-apple/* $THEOS/toolchain/linux/iphone/
-          ls $THEOS/toolchain/linux/iphone/
-          $THEOS/toolchain/linux/iphone/bin/clang --version || echo "clang not found yet"
+          tar -xJf toolchain.tar.xz -C $THEOS/toolchain/linux/ --strip-components=1
+          ls $THEOS/toolchain/linux/
+          ls $THEOS/toolchain/linux/iphone/bin/ 2>/dev/null | head -20 || ls $THEOS/toolchain/linux/*/bin/ | head -20
 
       - name: Install iOS SDK
         run: |
