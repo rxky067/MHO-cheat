@@ -1,93 +1,98 @@
 #import <Foundation/Foundation.h>
-#import <substrate.h>
-#import <sys/sysctl.h>
-#import <string.h>
-#import <dlfcn.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
 
-// ===== sysctl / sysctlbyname: sembunyiin debugger & proc check =====
-static int (*orig_sysctl)(int*, u_int, void*, size_t*, void*, size_t);
-static int (*orig_sysctlbyname)(const char*, void*, size_t*, void*, size_t);
-
-static int hook_sysctl(int* name, u_int nlen, void* oldp, size_t* oldlenp, void* newp, size_t newlen) {
-    if (name && nlen >= 4 && name[0] == 1 && name[1] == 14) {
-        if (oldp && oldlenp && *oldlenp >= sizeof(int)) {
-            *(int*)oldp = 0;
-            *oldlenp = sizeof(int);
-            return 0;
-        }
-    }
-    return orig_sysctl ? orig_sysctl(name, nlen, oldp, oldlenp, newp, newlen) : -1;
+// ===== Helper: ganti implementasi ObjC method tanpa substrate =====
+static void hookClassMethod(const char *clsName, SEL sel, IMP newImp) {
+    Class cls = objc_getClass(clsName);
+    if (!cls) return;
+    Method m = class_getClassMethod(cls, sel);
+    if (!m) return;
+    method_setImplementation(m, newImp);
 }
 
-static int hook_sysctlbyname(const char* name, void* oldp, size_t* oldlenp, void* newp, size_t newlen) {
-    if (name && (strstr(name, "proc") || strstr(name, "trace"))) {
-        if (oldp && oldlenp && *oldlenp >= sizeof(int)) {
-            *(int*)oldp = 0;
-            *oldlenp = sizeof(int);
-            return 0;
-        }
-    }
-    return orig_sysctlbyname ? orig_sysctlbyname(name, oldp, oldlenp, newp, newlen) : -1;
+static void hookInstanceMethod(const char *clsName, SEL sel, IMP newImp) {
+    Class cls = objc_getClass(clsName);
+    if (!cls) return;
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return;
+    method_setImplementation(m, newImp);
 }
 
-// ===== TDataMaster =====
-%hook TDataMasterApplication
-- (void)reportEventWithSrcID:(int)sid eventName:(NSString*)name AndEventKVArray:(id)arr {}
-- (id)createEventReporterWithSrcID:(int)sid andEventName:(NSString*)name { return nil; }
-- (void)reportBinaryWithSrcID:(int)sid eventName:(NSString*)name data:(id)data andLen:(id)len {}
-%end
-
-// ===== MGPA / TuringShield =====
-%hook MGPABeaconReport
-+ (void)reportDataToTDM:(id)data params:(id)params {}
-+ (BOOL)checkTDMAvailable { return NO; }
-+ (void)reportNow:(id)a params:(id)b {}
-+ (void)reportLater:(id)a params:(id)b {}
-+ (void)reportVMPEvent:(id)a params:(id)b {}
-%end
-
-%hook MGPAPerformanceAdjuster
-- (void)initMGPA {}
-- (void)initSDK {}
-%end
-
-%hook MGPATuringShieldHelper
-- (void)start {}
-- (void)report {}
-- (BOOL)isAvaiable { return NO; }
-%end
-
-%hook MGPADataRecorder
-- (BOOL)isReportFuncOpen { return NO; }
-- (BOOL)isTuringShieldFuncOpen { return NO; }
-- (BOOL)isDebugMode { return NO; }
-%end
-
-// ===== DataDome =====
-%hook DataDomeSDK
-+ (void)setKey:(NSString*)key {}
-%end
-
-// ===== anogs (Tencent ACE) =====
-static int (*orig_AnoSDKIoctl)(int, void*, void*);
-static int hook_AnoSDKIoctl(int cmd, void* in, void* out) {
-    return 0;
+// ===== TDataMasterApplication =====
+static void tmReportEvent(id self, SEL _cmd, int sid, NSString *name, id arr) {
+    // no-op
+}
+static id tmCreateEventReporter(id self, SEL _cmd, int sid, NSString *name) {
+    return nil;
+}
+static void tmReportBinary(id self, SEL _cmd, int sid, NSString *name, id data, id len) {
+    // no-op
 }
 
-static void hook_anogs(void) {
-    void *h = dlopen("@rpath/anogs.framework/anogs", RTLD_NOLOAD);
-    if (!h) h = dlopen("anogs.framework/anogs", RTLD_NOLOAD);
-    if (!h) return;
-    void *init_fn = dlsym(h, "_AnoSDKInit");
-    if (!init_fn) return;
-    void *ioctl_fn = (void*)((uintptr_t)init_fn + (0xff4d4 - 0xff338));
-    MSHookFunction(ioctl_fn, (void*)hook_AnoSDKIoctl, (void**)&orig_AnoSDKIoctl);
-}
+// ===== MGPABeaconReport =====
+static void mgpaReportTDM(id self, SEL _cmd, id data, id params) {}
+static BOOL mgpaCheckTDMAvailable(id self, SEL _cmd) { return NO; }
+static void mgpaReportNow(id self, SEL _cmd, id a, id b) {}
+static void mgpaReportLater(id self, SEL _cmd, id a, id b) {}
+static void mgpaReportVMPEvent(id self, SEL _cmd, id a, id b) {}
 
-%ctor {
-    @autoreleasepool {
-        MSHookFunction((void*)sysctl, (void*)hook_sysctl, (void**)&orig_sysctl);
-        MSHookFunction((void*)sysctlbyname, (void*)hook_sysctlbyname, (void**)&orig_sysctlbyname);
-        hook_anogs();
-    }
+// ===== MGPAPerformanceAdjuster =====
+static void mgpaInitMGPA(id self, SEL _cmd) {}
+static void mgpaInitSDK(id self, SEL _cmd) {}
+
+// ===== MGPATuringShieldHelper =====
+static void mgpaStart(id self, SEL _cmd) {}
+static void mgpaReport(id self, SEL _cmd) {}
+static BOOL mgpaIsAvaiable(id self, SEL _cmd) { return NO; }
+
+// ===== MGPADataRecorder =====
+static BOOL mgpaIsReportFuncOpen(id self, SEL _cmd) { return NO; }
+static BOOL mgpaIsTuringShieldFuncOpen(id self, SEL _cmd) { return NO; }
+static BOOL mgpaIsDebugMode(id self, SEL _cmd) { return NO; }
+
+// ===== %ctor equivalent (constructor di ObjC) =====
+__attribute__((constructor))
+static void init_hooks(void) {
+    // TDataMaster
+    hookInstanceMethod("TDataMasterApplication",
+        @selector(reportEventWithSrcID:eventName:AndEventKVArray:), (IMP)tmReportEvent);
+    hookInstanceMethod("TDataMasterApplication",
+        @selector(createEventReporterWithSrcID:andEventName:), (IMP)tmCreateEventReporter);
+    hookInstanceMethod("TDataMasterApplication",
+        @selector(reportBinaryWithSrcID:eventName:data:andLen:), (IMP)tmReportBinary);
+
+    // MGPA Beacon
+    hookClassMethod("MGPABeaconReport",
+        @selector(reportDataToTDM:params:), (IMP)mgpaReportTDM);
+    hookClassMethod("MGPABeaconReport",
+        @selector(checkTDMAvailable), (IMP)mgpaCheckTDMAvailable);
+    hookClassMethod("MGPABeaconReport",
+        @selector(reportNow:params:), (IMP)mgpaReportNow);
+    hookClassMethod("MGPABeaconReport",
+        @selector(reportLater:params:), (IMP)mgpaReportLater);
+    hookClassMethod("MGPABeaconReport",
+        @selector(reportVMPEvent:params:), (IMP)mgpaReportVMPEvent);
+
+    // MGPA Performance
+    hookInstanceMethod("MGPAPerformanceAdjuster",
+        @selector(initMGPA), (IMP)mgpaInitMGPA);
+    hookInstanceMethod("MGPAPerformanceAdjuster",
+        @selector(initSDK), (IMP)mgpaInitSDK);
+
+    // TuringShield
+    hookInstanceMethod("MGPATuringShieldHelper",
+        @selector(start), (IMP)mgpaStart);
+    hookInstanceMethod("MGPATuringShieldHelper",
+        @selector(report), (IMP)mgpaReport);
+    hookInstanceMethod("MGPATuringShieldHelper",
+        @selector(isAvaiable), (IMP)mgpaIsAvaiable);
+
+    // Data Recorder
+    hookInstanceMethod("MGPADataRecorder",
+        @selector(isReportFuncOpen), (IMP)mgpaIsReportFuncOpen);
+    hookInstanceMethod("MGPADataRecorder",
+        @selector(isTuringShieldFuncOpen), (IMP)mgpaIsTuringShieldFuncOpen);
+    hookInstanceMethod("MGPADataRecorder",
+        @selector(isDebugMode), (IMP)mgpaIsDebugMode);
 }
